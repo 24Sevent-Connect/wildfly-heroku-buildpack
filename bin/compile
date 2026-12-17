@@ -90,7 +90,7 @@ echo "extracted"
 
 echo -n "-----> Deploying EAR and JDBC driver... "
 cp 05_myWMS-ear/target/*.ear "$JBOSS_HOME/standalone/deployments/"
-cp "$BP_DIR/postgresql-42.7.14.jar" "$JBOSS_HOME/standalone/deployments/postgresql.jar"
+cp "$BP_DIR/postgresql-42.7.15.jar" "$JBOSS_HOME/standalone/deployments/postgresql.jar"
 echo "done"
 
 # standalone.xml reads the datasource credentials at boot via ${env.JDBC_DATABASE_*}
