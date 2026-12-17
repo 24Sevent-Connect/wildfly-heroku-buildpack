@@ -21,7 +21,7 @@ The config variable `WILDFLY_VERSION` decides which server is built:
 
 It only takes effect with the next build.
 
-With WildFly 42, `DB_POOL_MIN` (default 2) and `DB_POOL_MAX` (default 15) set the size of the database connection pool. They are read when the server starts. Keep `DB_POOL_MAX` below the connection limit of the database.
+WildFly 42 also requires `DB_POOL_MIN` and `DB_POOL_MAX`, the size of the database connection pool. There are no defaults; the build stops without them. Keep `DB_POOL_MAX` below the connection limit of the database.
 
 The app needs:
 
@@ -29,6 +29,6 @@ The app needs:
 - a Maven build that writes the EAR to `05_myWMS-ear/target/`
 - a Postgres database (`DATABASE_URL`)
 
-The build stops with an explanation if `WILDFLY_VERSION` has another value, if the JDK or the EAR is missing, or if the Java version does not fit.
+The build stops with an explanation if `WILDFLY_VERSION` has another value, if WildFly 42 has no pool size, if the JDK or the EAR is missing, or if the Java version does not fit.
 
 See [CLAUDE.md](CLAUDE.md) for how the build works.

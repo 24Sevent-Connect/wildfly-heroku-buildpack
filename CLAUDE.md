@@ -19,14 +19,14 @@ The config variable `WILDFLY_VERSION` of the Heroku app decides which server is 
 - The variable only takes effect with the **next build**. Setting it restarts the dyno, still with the old server.
 - `heroku rollback` restores the old slug and the old config variables together.
 
-Only for WildFly 42, the connection pool is set per app with two more config variables. WildFly reads them at start, so a dyno restart is enough (`heroku config:set` does one):
+WildFly 42 also **requires** the size of the connection pool as config variables. There is no default, because the right size depends on the database of the app; the build stops if one is missing or not a number:
 
-| Variable | Default | Note |
-|---|---|---|
-| `DB_POOL_MIN` | 2 | |
-| `DB_POOL_MAX` | 15 | fits databases with 20 connections (`wms-test`, `wms-texas`) |
+| App | Connections allowed by the database | `DB_POOL_MIN` | `DB_POOL_MAX` |
+|---|---|---|---|
+| `wms-live` | 200 | 10 | 100 |
+| `wms-test`, `wms-texas` | 20 | 2 | 15 |
 
-**`wms-live` needs `DB_POOL_MIN=10` and `DB_POOL_MAX=100` before it switches to 42**; WildFly 16 has these values fixed in `standalone.xml`.
+WildFly reads them at start, so a change only needs the dyno restart that `heroku config:set` does anyway. WildFly 16 ignores them; its pool is fixed at 10 to 100 in `standalone.xml`.
 
 ## Runtime flow (`bin/compile`)
 
@@ -42,7 +42,7 @@ Only for WildFly 42, the connection pool is set per app with two more config var
 6. Writes a `Procfile` (unless the app has one) that starts `standalone.sh -b=0.0.0.0 -Djboss.http.port=$PORT`, and a `.profile.d/jboss.sh` that exports `JBOSS_HOME`.
 7. Only for 42: removes WildFly's `docs/` and `bin/client` and the Maven `target/` directories, because Heroku limits the slug to 1,000 MB, and prints the largest directories.
 
-Config variables reach `bin/compile` only as files in its third argument (`ENV_DIR`), not as environment variables. The script reads only `WILDFLY_VERSION`.
+Config variables reach `bin/compile` only as files in its third argument (`ENV_DIR`), not as environment variables. The script reads `WILDFLY_VERSION` and, for 42, checks `DB_POOL_MIN` and `DB_POOL_MAX`.
 
 `standalone.conf` is **not** used by `bin/compile`; it is kept for reference / future use.
 
@@ -53,7 +53,7 @@ Config variables reach `bin/compile` only as files in its third argument (`ENV_D
   - Legacy PicketBox `security` subsystem with the `los-login` domain: `DatabaseServerLoginModule` against `mywms_user` / `mywms_group…` tables via `java:/losDS`, MD5-hex hashes. `los-login` is the EJB3 default security domain; `los-system-realm` wraps it as a JAAS realm.
   - Messaging (ActiveMQ) subsystem and MDB resource adapter are enabled (the EAR uses JMS).
   - Logging: root level `INFO`, `TRACE` for `io.undertow.request`, `.request.io` and `.request.error-response`, `DEBUG` for `org.mywms`, `de.linogistix`, `de.melt`. Console/file pattern includes MDC keys `sessionUUID`, `userThreadID`, `userPrincipalName` (`%-4X{sessionUUID} … %C{1}.%M`).
-- `standalone-42.xml` — the WildFly 42 (`urn:jboss:domain:community:20.0`) configuration, a copy of `tools/wildfly42-standalone-heroku.xml` in the WMS migration repo. Same data source, JMS settings, transaction timeout and log pattern as `standalone.xml`; the differences:
+- `standalone-42.xml` — the WildFly 42 (`urn:jboss:domain:community:20.0`) configuration, a copy of `tools/wildfly42-standalone-heroku.xml` in the WMS migration repo, but without defaults for the pool size. Same data source, JMS settings, transaction timeout and log pattern as `standalone.xml`; the differences:
   - `los-login` is an Elytron JDBC realm (same SQL, MD5 hex), because WildFly 25+ has no PicketBox.
   - `proxy-address-forwarding="true"` on the HTTP listener; without it `/web` redirects to `http://` behind Heroku's router.
   - Pool size from `DB_POOL_MIN` / `DB_POOL_MAX`.

@@ -146,8 +146,8 @@
                     <driver>postgresql.jar</driver>
                     <transaction-isolation>TRANSACTION_READ_COMMITTED</transaction-isolation>
                     <pool>
-                        <min-pool-size>${env.DB_POOL_MIN:2}</min-pool-size>
-                        <max-pool-size>${env.DB_POOL_MAX:15}</max-pool-size>
+                        <min-pool-size>${env.DB_POOL_MIN}</min-pool-size>
+                        <max-pool-size>${env.DB_POOL_MAX}</max-pool-size>
                         <prefill>true</prefill>
                         <use-strict-min>false</use-strict-min>
                         <flush-strategy>FailingConnectionOnly</flush-strategy>

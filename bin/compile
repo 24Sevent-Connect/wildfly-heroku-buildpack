@@ -23,12 +23,14 @@ fail() {
   exit 1
 }
 
+# config_var <name>: value of a config var of the app, empty if it is not set
+config_var() {
+  if [ -f "$ENV_DIR/$1" ]; then tr -d '[:space:]' < "$ENV_DIR/$1"; fi
+}
+
 # The config var WILDFLY_VERSION (16 or 42) decides which server is built; without it 16.
 # It only takes effect with the next build.
-WILDFLY_SWITCH=""
-if [ -f "$ENV_DIR/WILDFLY_VERSION" ]; then
-  WILDFLY_SWITCH=$(tr -d '[:space:]' < "$ENV_DIR/WILDFLY_VERSION")
-fi
+WILDFLY_SWITCH=$(config_var WILDFLY_VERSION)
 case "${WILDFLY_SWITCH:-16}" in
   16)
     WILDFLY_VERSION="16.0.0.Final"
@@ -82,6 +84,20 @@ if [ "$JAVA_MAJOR" != "$JAVA_REQUIRED" ]; then
     "Either set this line in system.properties of the app:" \
     "  java.runtime.version=${JAVA_PROPERTY}" \
     "or, if the app is meant for the other server, set the config var WILDFLY_VERSION=${OTHER_SWITCH}."
+fi
+
+# standalone-42.xml has no default for the pool size: it depends on the database of the app.
+# Wildfly reads the variables at start; checking them here keeps a broken server from going live.
+if [ "$WILDFLY_SWITCH" = "42" ]; then
+  for name in DB_POOL_MIN DB_POOL_MAX; do
+    if ! [[ "$(config_var $name)" =~ ^[0-9]+$ ]]; then
+      fail "Wildfly 42 needs the config var ${name} (a whole number), it is '$(config_var $name)'." \
+        "Set both, with DB_POOL_MAX below the connection limit of the database, for example:" \
+        "  heroku config:set DB_POOL_MIN=2 DB_POOL_MAX=15    (limit of 20 connections)" \
+        "  heroku config:set DB_POOL_MIN=10 DB_POOL_MAX=100  (wms-live)"
+    fi
+  done
+  echo "-----> connection pool: DB_POOL_MIN=$(config_var DB_POOL_MIN), DB_POOL_MAX=$(config_var DB_POOL_MAX)"
 fi
 
 if ! ls 05_myWMS-ear/target/*.ear > /dev/null 2>&1; then
