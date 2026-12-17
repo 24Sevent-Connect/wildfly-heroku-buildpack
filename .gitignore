@@ -1,0 +1,5 @@
+# macOS
+.DS_Store
+
+# IntelliJ IDEA (local settings, Claude session autostart)
+.idea/

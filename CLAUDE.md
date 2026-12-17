@@ -42,7 +42,7 @@ Config variables reach `bin/compile` only as files in its third argument (`ENV_D
   - `247` = `24Sevent-Connect/wildfly-heroku-buildpack` is the **deploy source**. All three Heroku apps, `wms-live` (production), `wms-test` and `wms-texas` (new, not in use yet), list this URL without a `#branch` suffix, so they fetch its default branch `main` (verified 2026-12-16 via `heroku buildpacks -a <app>`). A push to `247 main` is live on the next deploy of any of them.
   - `origin` = `ehrlich/heroku-buildpack-wildfly` is a personal development copy; no app deploys from it. Keep it in sync anyway (`git push origin main && git push 247 main`).
   `247` also carries `environment-staging`, `environment-production` and `release-*` branches, all stale at the pre-2026-10-29 state; no app deploys from them.
-- The `.idea/` directory and `.DS_Store` are untracked and there is no `.gitignore`.
+- `.idea/` and `.DS_Store` are local files and ignored by `.gitignore`.
 
 ## Local sanity checks
 
