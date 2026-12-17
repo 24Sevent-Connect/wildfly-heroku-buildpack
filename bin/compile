@@ -7,16 +7,9 @@ set -e
 # parse args
 BUILD_DIR=$1
 CACHE_DIR=$2
+ENV_DIR=$3 # config vars as files, one per variable (they are not environment variables here)
 
 BP_DIR=$(cd "$(dirname "$0")/.."; pwd) # absolute path
-
-WILDFLY_VERSION="16.0.0.Final"
-WILDFLY_URL="https://download.jboss.org/wildfly/${WILDFLY_VERSION}/wildfly-${WILDFLY_VERSION}.tar.gz"
-WILDFLY_SHA256="65ec8881c073e1fda0be293037eb7c8d19b38d6e57f83044086d39dc40a26385"
-JAVA_REQUIRED="8"
-JAVA_PROPERTY="1.8" # how JAVA_REQUIRED is written in system.properties
-
-JBOSS_HOME=".jboss/wildfly-${WILDFLY_VERSION}"
 
 # fail <message> [<detail line>...]: explain the problem in the build log and stop the build
 fail() {
@@ -30,6 +23,39 @@ fail() {
   exit 1
 }
 
+# The config var WILDFLY_VERSION (16 or 42) decides which server is built; without it 16.
+# It only takes effect with the next build.
+WILDFLY_SWITCH=""
+if [ -f "$ENV_DIR/WILDFLY_VERSION" ]; then
+  WILDFLY_SWITCH=$(tr -d '[:space:]' < "$ENV_DIR/WILDFLY_VERSION")
+fi
+case "${WILDFLY_SWITCH:-16}" in
+  16)
+    WILDFLY_VERSION="16.0.0.Final"
+    WILDFLY_URL="https://download.jboss.org/wildfly/${WILDFLY_VERSION}/wildfly-${WILDFLY_VERSION}.tar.gz"
+    WILDFLY_SHA256="65ec8881c073e1fda0be293037eb7c8d19b38d6e57f83044086d39dc40a26385"
+    JAVA_REQUIRED="8"
+    JAVA_PROPERTY="1.8" # how JAVA_REQUIRED is written in system.properties
+    STANDALONE_XML="standalone.xml"
+    OTHER_SWITCH="42"
+    ;;
+  42)
+    WILDFLY_VERSION="42.0.1.Final"
+    # download.jboss.org does not have this version
+    WILDFLY_URL="https://github.com/wildfly/wildfly/releases/download/${WILDFLY_VERSION}/wildfly-${WILDFLY_VERSION}.tar.gz"
+    WILDFLY_SHA256="c481c58b9e090fa34e3e06ebe5fea56b8dd2793fc7afc76757818b5e01a6cdc5"
+    JAVA_REQUIRED="25"
+    JAVA_PROPERTY="25"
+    STANDALONE_XML="standalone-42.xml"
+    OTHER_SWITCH="16"
+    ;;
+  *)
+    fail "The config var WILDFLY_VERSION is '${WILDFLY_SWITCH}', allowed are 16 and 42." \
+      "Set it with heroku config:set WILDFLY_VERSION=..., or remove it to build Wildfly 16."
+    ;;
+esac
+JBOSS_HOME=".jboss/wildfly-${WILDFLY_VERSION}"
+
 checksum_ok() {
   echo "${WILDFLY_SHA256}  $1" | sha256sum -c - > /dev/null 2>&1
 }
@@ -37,6 +63,7 @@ checksum_ok() {
 echo "path BUILD_DIR: ${BUILD_DIR}"
 ls -la "$BUILD_DIR"
 echo "path buildpack: ${BP_DIR}"
+echo "-----> Wildfly ${WILDFLY_VERSION} selected (config var WILDFLY_VERSION: ${WILDFLY_SWITCH:-not set})"
 
 cd "$BUILD_DIR"
 
@@ -52,8 +79,9 @@ JAVA_MAJOR=${JAVA_MAJOR%%.*}    # 8.0_514 -> 8
 echo "-----> JDK installed by heroku/java: ${JAVA_INSTALLED}"
 if [ "$JAVA_MAJOR" != "$JAVA_REQUIRED" ]; then
   fail "Wildfly ${WILDFLY_VERSION} needs Java ${JAVA_REQUIRED}, but Java ${JAVA_INSTALLED:-(unknown)} is installed." \
-    "Set this line in system.properties of the app:" \
-    "  java.runtime.version=${JAVA_PROPERTY}"
+    "Either set this line in system.properties of the app:" \
+    "  java.runtime.version=${JAVA_PROPERTY}" \
+    "or, if the app is meant for the other server, set the config var WILDFLY_VERSION=${OTHER_SWITCH}."
 fi
 
 if ! ls 05_myWMS-ear/target/*.ear > /dev/null 2>&1; then
@@ -93,11 +121,11 @@ cp 05_myWMS-ear/target/*.ear "$JBOSS_HOME/standalone/deployments/"
 cp "$BP_DIR/postgresql-42.7.15.jar" "$JBOSS_HOME/standalone/deployments/postgresql.jar"
 echo "done"
 
-# standalone.xml reads the datasource credentials at boot via ${env.JDBC_DATABASE_*}
+# Both configurations read the datasource credentials at boot via ${env.JDBC_DATABASE_*}
 # expressions. Those variables are exported on every dyno start by .profile.d/jdbc.sh,
 # which heroku/java installed (it parses Heroku's DATABASE_URL).
-echo -n "-----> Installing standalone.xml... "
-cp "$BP_DIR/standalone.xml" "$JBOSS_HOME/standalone/configuration/standalone.xml"
+echo -n "-----> Installing ${STANDALONE_XML} as standalone.xml... "
+cp "$BP_DIR/${STANDALONE_XML}" "$JBOSS_HOME/standalone/configuration/standalone.xml"
 echo "done"
 
 echo "-----> Creating configuration..."
@@ -113,3 +141,14 @@ mkdir -p .profile.d
 cat << EOF > .profile.d/jboss.sh
 export JBOSS_HOME=${JBOSS_HOME}
 EOF
+
+# Heroku limits the slug to 1,000 MB. Wildfly 16 stays complete, as it always was.
+if [ "$WILDFLY_SWITCH" = "42" ]; then
+  echo "-----> Making the slug smaller: removing docs/ and bin/client of Wildfly and the Maven target/ directories"
+  rm -rf "$JBOSS_HOME/docs" "$JBOSS_HOME/bin/client"
+  for pom in pom.xml */pom.xml; do
+    if [ -f "$pom" ]; then rm -rf "$(dirname "$pom")/target"; fi
+  done
+  echo "-----> Largest directories (MB, before compression):"
+  du -sm .[!.]* * | sort -rn | head -8
+fi
