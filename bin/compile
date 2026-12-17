@@ -4,76 +4,112 @@
 # fail fast
 set -e
 
-BP_DIR=$(cd $(dirname $0)/..; pwd) # absolute path
-BIN_DIR=$BP_DIR/bin
-
 # parse args
 BUILD_DIR=$1
 CACHE_DIR=$2
-ENV_DIR=$3
 
-echo "path BUILD_DIR: ${BUILD_DIR}"
-ls -la $BUILD_DIR
-
-JVM_COMMON_BUILDPACK=${JVM_COMMON_BUILDPACK:-"https://codon-buildpacks.s3.amazonaws.com/buildpacks/heroku/jvm-common.tgz"}
-mkdir -p /tmp/jvm-common
-curl --retry 3 --silent --location $JVM_COMMON_BUILDPACK | tar xzm -C /tmp/jvm-common --strip-components=1
-. /tmp/jvm-common/bin/util
-. /tmp/jvm-common/bin/java
-
-install_java_with_overlay ${BUILD_DIR}
+BP_DIR=$(cd "$(dirname "$0")/.."; pwd) # absolute path
 
 WILDFLY_VERSION="16.0.0.Final"
+WILDFLY_URL="https://download.jboss.org/wildfly/${WILDFLY_VERSION}/wildfly-${WILDFLY_VERSION}.tar.gz"
+WILDFLY_SHA256="65ec8881c073e1fda0be293037eb7c8d19b38d6e57f83044086d39dc40a26385"
+JAVA_REQUIRED="8"
+JAVA_PROPERTY="1.8" # how JAVA_REQUIRED is written in system.properties
+
 JBOSS_HOME=".jboss/wildfly-${WILDFLY_VERSION}"
 
-cd $BUILD_DIR
+# fail <message> [<detail line>...]: explain the problem in the build log and stop the build
+fail() {
+  echo
+  echo " !     ERROR: $1"
+  shift
+  for line in "$@"; do
+    echo " !     $line"
+  done
+  echo
+  exit 1
+}
 
-mkdir -p .jboss
+checksum_ok() {
+  echo "${WILDFLY_SHA256}  $1" | sha256sum -c - > /dev/null 2>&1
+}
+
+echo "path BUILD_DIR: ${BUILD_DIR}"
+ls -la "$BUILD_DIR"
+echo "path buildpack: ${BP_DIR}"
+
+cd "$BUILD_DIR"
+
+# The JDK and the .profile.d scripts (jdbc.sh, jvmcommon.sh) are installed by heroku/java,
+# which runs before this buildpack and also builds the EAR.
+if [ ! -f .jdk/release ]; then
+  fail "No JDK found in .jdk." \
+    "The buildpack heroku/java must run before this one (check: heroku buildpacks)."
+fi
+JAVA_INSTALLED=$(sed -n 's/^JAVA_VERSION="\(.*\)"$/\1/p' .jdk/release)
+JAVA_MAJOR=${JAVA_INSTALLED#1.} # 1.8.0_514 -> 8.0_514
+JAVA_MAJOR=${JAVA_MAJOR%%.*}    # 8.0_514 -> 8
+echo "-----> JDK installed by heroku/java: ${JAVA_INSTALLED}"
+if [ "$JAVA_MAJOR" != "$JAVA_REQUIRED" ]; then
+  fail "Wildfly ${WILDFLY_VERSION} needs Java ${JAVA_REQUIRED}, but Java ${JAVA_INSTALLED:-(unknown)} is installed." \
+    "Set this line in system.properties of the app:" \
+    "  java.runtime.version=${JAVA_PROPERTY}"
+fi
+
+if ! ls 05_myWMS-ear/target/*.ear > /dev/null 2>&1; then
+  fail "No EAR found in 05_myWMS-ear/target/." \
+    "Check the Maven output of heroku/java above."
+fi
 
 # The tarball is kept in Heroku's build cache so it is only downloaded once per app
-WILDFLY_URL=${WILDFLY_URL:-"https://download.jboss.org/wildfly/${WILDFLY_VERSION}/wildfly-${WILDFLY_VERSION}.tar.gz"}
 WILDFLY_TGZ="$CACHE_DIR/wildfly-${WILDFLY_VERSION}.tar.gz"
+if [ -f "$WILDFLY_TGZ" ] && ! checksum_ok "$WILDFLY_TGZ"; then
+  echo "-----> cached Wildfly ${WILDFLY_VERSION} is damaged (wrong checksum), removing it"
+  rm "$WILDFLY_TGZ"
+fi
 if [ -f "$WILDFLY_TGZ" ]; then
   echo "-----> using cached Wildfly ${WILDFLY_VERSION} from build cache"
 else
-  echo -n "-----> downloading Wildfly ${WILDFLY_VERSION}... "
+  echo "-----> downloading Wildfly ${WILDFLY_VERSION} from ${WILDFLY_URL}"
   mkdir -p "$CACHE_DIR"
   # download to a temp name so an interrupted build never leaves a truncated file in the cache
-  wget -q -O "$WILDFLY_TGZ.part" "$WILDFLY_URL"
+  curl --fail --silent --show-error --location --retry 3 -o "$WILDFLY_TGZ.part" "$WILDFLY_URL" \
+    || fail "Download of Wildfly ${WILDFLY_VERSION} failed."
+  if ! checksum_ok "$WILDFLY_TGZ.part"; then
+    rm "$WILDFLY_TGZ.part"
+    fail "The downloaded Wildfly ${WILDFLY_VERSION} has the wrong checksum."
+  fi
   mv "$WILDFLY_TGZ.part" "$WILDFLY_TGZ"
-  echo "downloaded"
+  echo "       downloaded, checksum ok"
 fi
 
 echo -n "-----> extracting Wildfly ${WILDFLY_VERSION}... "
+mkdir -p .jboss
 tar xf "$WILDFLY_TGZ" -C .jboss
 echo "extracted"
 
-echo -n "-----> Deploying war file(s)... "
-cp 05_myWMS-ear/target/*.ear $JBOSS_HOME/standalone/deployments/
+echo -n "-----> Deploying EAR and JDBC driver... "
+cp 05_myWMS-ear/target/*.ear "$JBOSS_HOME/standalone/deployments/"
+cp "$BP_DIR/postgresql-42.7.14.jar" "$JBOSS_HOME/standalone/deployments/postgresql.jar"
 echo "done"
-
-# Get the absolute path of the buildpack directory
-BP_DIR="$(cd "${0%/*}/.."; pwd)"
-echo "absolute path: ${BP_DIR}"
-cp $BP_DIR/postgresql-42.7.14.jar $JBOSS_HOME/standalone/deployments/postgresql.jar
 
 # standalone.xml reads the datasource credentials at boot via ${env.JDBC_DATABASE_*}
 # expressions. Those variables are exported on every dyno start by .profile.d/jdbc.sh,
-# which jvm-common installed above (it parses Heroku's DATABASE_URL).
+# which heroku/java installed (it parses Heroku's DATABASE_URL).
 echo -n "-----> Installing standalone.xml... "
-cp $BP_DIR/standalone.xml $JBOSS_HOME/standalone/configuration/standalone.xml
+cp "$BP_DIR/standalone.xml" "$JBOSS_HOME/standalone/configuration/standalone.xml"
 echo "done"
 
 echo "-----> Creating configuration..."
-if [ -f $BUILD_DIR/Procfile ]; then
+if [ -f Procfile ]; then
   echo "        - using existing process types"
 else
-  cat << EOF > $BUILD_DIR/Procfile
+  cat << EOF > Procfile
 web: \$JBOSS_HOME/bin/standalone.sh -b=0.0.0.0 -Djboss.http.port=\$PORT
 EOF
 fi
 
-mkdir -p $BUILD_DIR/.profile.d
-cat << EOF > $BUILD_DIR/.profile.d/jboss.sh
+mkdir -p .profile.d
+cat << EOF > .profile.d/jboss.sh
 export JBOSS_HOME=${JBOSS_HOME}
 EOF

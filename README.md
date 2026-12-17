@@ -1,19 +1,23 @@
-# Heroku Wildfly Buildpack
+# Heroku WildFly Buildpack for myWMS / LOS
 
-This is a [Heroku Buildpack](https://devcenter.heroku.com/articles/buildpacks) for running [Wildfly AS](http://wildfly.org).
+A classic [Heroku buildpack](https://devcenter.heroku.com/articles/buildpacks) that runs the myWMS / LOS EAR on [WildFly](https://www.wildfly.org) 16.0.0.Final. Forked from [jkutner/heroku-buildpack-wildfly](https://github.com/jkutner/heroku-buildpack-wildfly).
 
 ## Usage
 
-Put your WAR file(s) in `target/` and deploy.
-
-## Using with the Java buildpack
-
-You can use the standard Heroku Java buildpack to compile your WAR file, and then have Wildfly run it:
+`heroku/java` must run first: it installs the JDK and builds the EAR.
 
 ```sh-session
 $ heroku buildpacks:clear
 $ heroku buildpacks:add heroku/java
-$ heroku buildpacks:add https://github.com/jkutner/heroku-buildpack-wildfly
+$ heroku buildpacks:add https://github.com/24Sevent-Connect/wildfly-heroku-buildpack
 ```
 
-Then deploy your Maven project with a `pom.xml`, Heroku will run the Java buildpack to compile it, and as long as you output a `target/*.war` file the Wildfly buildpack will run it.
+The app needs:
+
+- `system.properties` next to its `pom.xml` with `java.runtime.version=1.8`
+- a Maven build that writes the EAR to `05_myWMS-ear/target/`
+- a Postgres database (`DATABASE_URL`)
+
+The build stops with an explanation if the JDK or the EAR is missing, or if the Java version does not fit.
+
+See [CLAUDE.md](CLAUDE.md) for how the build works.
